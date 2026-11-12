@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.DS_Store
+.env*
+
+!.env.example
+supabase/.temp/
+supabase/.branches/
+public/excalidraw-assets/
+public/excalidraw-assets-dev/
+.vercel/

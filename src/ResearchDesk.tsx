@@ -1,0 +1,89 @@
+import { useMemo, useState } from 'react'
+import type { Note } from './lib/notes'
+import { askOllama, retrieveResearchSources, type ResearchAnswer } from './lib/research'
+
+type Props = { notes: Note[]; onClose: () => void; onOpenSource: (id: string) => void; onSaveDraft: (title: string, body: string) => Promise<void> }
+type Connection = { url: string; model: string }
+const SETTINGS_KEY = 'commonplace-ollama-settings'
+const DEFAULT_URL = 'http://localhost:11434'
+
+function readConnection(): Connection {
+  try { return { url: DEFAULT_URL, model: '', ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') } }
+  catch { return { url: DEFAULT_URL, model: '' } }
+}
+
+export default function ResearchDesk({ notes, onClose, onOpenSource, onSaveDraft }: Props) {
+  const initial = useMemo(readConnection, [])
+  const [url, setUrl] = useState(initial.url)
+  const [model, setModel] = useState(initial.model)
+  const [models, setModels] = useState<string[]>(initial.model ? [initial.model] : [])
+  const [connected, setConnected] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const [question, setQuestion] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<{ answer: ResearchAnswer; sources: ReturnType<typeof retrieveResearchSources> } | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const connect = async () => {
+    setConnecting(true); setError('')
+    try {
+      const response = await fetch(`${url.replace(/\/+$/, '')}/api/tags`)
+      if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}.`)
+      const data = await response.json() as { models?: { name: string }[] }
+      const available = data.models?.map((entry) => entry.name) ?? []
+      if (!available.length) throw new Error('Ollama is running, but no models are installed yet.')
+      setModels(available)
+      const chosen = available.includes(model) ? model : available.find((name) => /qwen.*27b|27b.*qwen/i.test(name)) ?? available[0]
+      setModel(chosen); setConnected(true)
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ url, model: chosen }))
+    } catch (cause) {
+      setConnected(false)
+      const detail = cause instanceof Error ? cause.message : 'Connection failed.'
+      setError(detail.includes('Failed to fetch') ? 'Could not reach Ollama. Confirm it is running and allows this app in OLLAMA_ORIGINS. The request stays in your browser and goes directly to the Ollama address above.' : detail)
+    } finally { setConnecting(false) }
+  }
+
+  const runResearch = async (nextQuestion = question) => {
+    const cleanQuestion = nextQuestion.trim()
+    if (!cleanQuestion || !model) return
+    const sources = retrieveResearchSources(notes, cleanQuestion)
+    setQuestion(cleanQuestion); setResult(null); setError('')
+    if (!sources.length) { setError('I couldn’t find note text matching that question. Try a few specific words from your notes.'); return }
+    setLoading(true)
+    try {
+      const answer = await askOllama(url, model, cleanQuestion, sources)
+      setResult({ answer, sources })
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ url, model }))
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.includes('Failed to fetch') ? 'Could not reach Ollama. Check that it is running and that OLLAMA_ORIGINS includes this app.' : cause instanceof Error ? cause.message : 'Research request failed.')
+    } finally { setLoading(false) }
+  }
+
+  const citationSources = result ? result.answer.citations.map((citation) => ({ citation, source: result.sources.find((source) => source.id === citation.sourceId) })).filter((item): item is { citation: (typeof result.answer.citations)[number]; source: (typeof result.sources)[number] } => Boolean(item.source)) : []
+
+  const saveDraft = async () => {
+    if (!result) return
+    setSaving(true)
+    const refs = citationSources.map(({ source, citation }) => `\n> “${citation.quote}”\n> — ${source.title} (${source.kind})\n`).join('\n')
+    const followups = result.answer.followUps.length ? `\n\n## Questions to explore\n${result.answer.followUps.map((item) => `- ${item}`).join('\n')}` : ''
+    await onSaveDraft(`Research: ${question.slice(0, 72)}`, `# ${question}\n\n${result.answer.answer}${refs ? `\n\n## Sources\n${refs}` : ''}${followups}\n\n---\nDrafted with ${model} via local Ollama.`)
+    setSaving(false); onClose()
+  }
+
+  return <div className="research-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="research-desk" role="dialog" aria-modal="true" aria-labelledby="research-title">
+      <header className="research-head"><div><span className="research-kicker">PRIVATE · LOCAL AI</span><h2 id="research-title">Research Desk</h2><p>Ask across your notes. Answers show the passages they came from.</p></div><button className="icon-button research-close" onClick={onClose} aria-label="Close Research Desk">×</button></header>
+      <div className="research-connection">
+        <div className="research-connection-title"><span className={`ollama-dot ${connected ? 'connected' : ''}`} />{connected ? 'Connected to Ollama' : 'Connect your Ollama'}</div>
+        <div className="research-connect-fields"><label>Ollama address<input value={url} onChange={(event) => { setUrl(event.target.value); setConnected(false) }} placeholder={DEFAULT_URL} /></label>{models.length > 0 && <label>Model<select value={model} onChange={(event) => { setModel(event.target.value); localStorage.setItem(SETTINGS_KEY, JSON.stringify({ url, model: event.target.value })) }}>{models.map((name) => <option key={name}>{name}</option>)}</select></label>}<button className="secondary-button" onClick={connect} disabled={connecting}>{connecting ? 'Connecting…' : connected ? 'Refresh models' : 'Connect'}</button></div>
+        <p className="research-privacy">Your note excerpts are sent only to this Ollama address. They are not sent to Commonplace sync or a hosted AI service.</p>
+      </div>
+      <form className="research-question" onSubmit={(event) => { event.preventDefault(); void runResearch() }}><label htmlFor="research-question-input">What are you trying to figure out?</label><textarea id="research-question-input" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What did I conclude about…? What evidence do I have for…?" rows={3} /><div className="research-ask-row"><span>{notes.filter((note) => (note.kind ?? 'note') !== 'board' && note.body.trim()).length} notes and code snippets available</span><button className="primary-button" disabled={!connected || loading || !question.trim()}>{loading ? 'Thinking…' : 'Ask my notebook'}</button></div></form>
+      {error && <div className="research-error" role="status">{error}</div>}
+      {loading && <div className="research-loading"><span className="thinking-pulse" />Finding relevant passages and asking {model}…</div>}
+      {result && <div className="research-result"><div className="research-answer-label">ANSWER · REVIEW BEFORE SAVING</div><div className="research-answer">{result.answer.answer}</div>{citationSources.length > 0 ? <div className="research-citations"><h3>Source passages</h3>{citationSources.map(({ source, citation }, index) => <article className="citation-card" key={`${citation.sourceId}-${index}`}><div><button onClick={() => onOpenSource(source.id)}>{source.title} ↗</button><span>{source.kind}</span></div><blockquote>{citation.quote}</blockquote></article>)}</div> : <div className="research-no-citations">No verifiable note quote came back with this answer. Treat it as unsupported until you check the notes.</div>}{result.answer.followUps.length > 0 && <div className="research-followups"><h3>Keep researching</h3>{result.answer.followUps.map((item) => <button key={item} onClick={() => void runResearch(item)}>↳ {item}</button>)}</div>}<button className="primary-button research-save" onClick={() => void saveDraft()} disabled={saving}>{saving ? 'Saving…' : 'Save as draft note'}</button></div>}
+      <footer className="research-footer">Local keyword retrieval for now · Answers are generated from matched note excerpts</footer>
+    </section>
+  </div>
+}
