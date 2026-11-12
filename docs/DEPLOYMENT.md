@@ -1,5 +1,9 @@
 # Deploy Commonplace to Vercel
 
+## Current deployment
+
+The private GitHub repository `pankajlp/commonplace` is connected to the Vercel project `commonplace`, with `main` as the production branch. The Vercel Git integration handles production pushes and pull request previews; GitHub Actions runs the build and dependency audit. `notes.nordneuron.com` is attached and verified on the project. The Vercel DNS zone already manages the domain, so no registrar nameserver change is needed.
+
 ## GitHub and automatic deployments
 
 Import the `commonplace` GitHub repository into Vercel. Keep the project root at `/`, use the Vite framework preset, `npm run build` as the build command, and `dist` as the output directory. Set `main` as the production branch. Vercel's Git integration creates preview deployments for pull requests and updates the production deployment when `main` receives a new commit. GitHub Actions independently runs the production build and dependency audit.
