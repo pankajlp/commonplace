@@ -20,6 +20,7 @@ const kindIcon: Record<NoteKind, string> = { note: '✎', code: '⌘', board: '�
 
 function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('commonplace-theme') === 'light' ? 'light' : 'dark')
+  const [accent, setAccent] = useState(() => localStorage.getItem('commonplace-accent') || '')
   const [notes, setNotes] = useState<Note[]>([])
   const [surface, setSurface] = useState<NoteKind>('note')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -31,12 +32,20 @@ function App() {
   const [toast, setToast] = useState('')
   const toastTimer = useRef<number | undefined>(undefined)
   const searchInput = useRef<HTMLInputElement>(null)
+  const noteBodyInput = useRef<HTMLTextAreaElement>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('commonplace-theme', theme)
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101310' : '#f5f4ef')
   }, [theme])
+
+  useEffect(() => {
+    if (accent) document.documentElement.style.setProperty('--green', accent)
+    else document.documentElement.style.removeProperty('--green')
+    localStorage.setItem('commonplace-accent', accent)
+  }, [accent])
 
   const showToast = (message: string) => {
     setToast(message)
@@ -141,6 +150,43 @@ function App() {
     setSaveState('saved')
   }
 
+  const formatNote = (before: string, after = before, linePrefix = '') => {
+    const input = noteBodyInput.current
+    if (!selected || !input) return
+    const start = input.selectionStart
+    const end = input.selectionEnd
+    const body = selected.body
+    const selection = body.slice(start, end)
+    let replacement: string
+    let cursor: number
+    if (linePrefix) {
+      const lineStart = body.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      const lineEnd = body.indexOf('\n', end)
+      const stop = lineEnd < 0 ? body.length : lineEnd
+      const block = body.slice(lineStart, stop)
+      replacement = block.split('\n').map((line) => linePrefix + line.replace(/^(- \[ \] |- \[x\] |[-*+] |\d+\. |#{1,6} )/, '')).join('\n')
+      updateSelected({ body: body.slice(0, lineStart) + replacement + body.slice(stop) })
+      cursor = lineStart + replacement.length
+    } else {
+      replacement = `${before}${selection || 'text'}${after}`
+      updateSelected({ body: body.slice(0, start) + replacement + body.slice(end) })
+      cursor = start + before.length + (selection || 'text').length
+    }
+    requestAnimationFrame(() => { input.focus(); input.setSelectionRange(cursor, cursor) })
+  }
+
+  const exportNote = () => {
+    if (!selected) return
+    const markdown = `# ${selected.title || 'Untitled note'}\n\n${selected.body}`
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${(selected.title || 'untitled-note').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'untitled-note'}.md`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   const createLabel: Record<NoteKind, string> = { note: 'Create a note', code: 'Open Code Lab', board: 'Create a canvas' }
   const welcomeTitle: Record<NoteKind, string> = { note: 'Start with a thought.', code: 'Make space for code.', board: 'Think on a canvas.' }
   const welcomeText: Record<NoteKind, string> = {
@@ -151,7 +197,8 @@ function App() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <button className="mobile-menu-toggle" onClick={() => setSidebarOpen((open) => !open)} aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}>{sidebarOpen ? '×' : '☰'}</button>
+      <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
         <div className="brand"><span className="brand-mark"><i /></span><span>commonplace</span></div>
         <div className="workspace-label">YOUR SPACE</div>
         <div className="workspace-row"><span className="workspace-icon">◈</span>My notebook</div>
@@ -166,18 +213,18 @@ function App() {
           {loading && <div className="quiet-empty">Opening your notebook…</div>}
           {!loading && visibleNotes.length === 0 && currentNotes.length > 0 && <div className="quiet-empty">No {surface === 'board' ? 'canvases' : surface === 'code' ? 'code notes' : 'notes'} match “{query}”.</div>}
           {!loading && currentNotes.length === 0 && <div className="quiet-empty">{surface === 'note' ? 'Your notes will live here. Start with a thought, a question, or something you want to remember.' : surface === 'code' ? 'Keep a useful snippet or a small experiment beside the notes it came from.' : 'Start with a blank canvas. Sketch ideas, map a project, or build a visual outline.'}</div>}
-          {visibleNotes.map((note) => <button key={note.id} className={`note-row ${note.id === selectedId ? 'selected' : ''}`} onClick={() => setSelectedId(note.id)}>
+          {visibleNotes.map((note) => <button key={note.id} className={`note-row ${note.id === selectedId ? 'selected' : ''}`} onClick={() => { setSelectedId(note.id); setSidebarOpen(false) }}>
             <span className="note-row-title"><i className="kind-icon">{kindIcon[kindOf(note)]}</i>{note.title || `Untitled ${surface}`}</span><span className="note-row-date">{timeLabel(note.updatedAt)}</span><span className="note-row-preview">{kindOf(note) === 'board' ? 'Visual board' : note.body.trim().slice(0, 90) || (kindOf(note) === 'code' ? `${note.language ?? 'javascript'} · empty` : 'No text yet')}</span>
           </button>)}
         </div>
         <button className="sidebar-bottom" onClick={() => setSyncOpen(true)} title="Encrypted sync settings"><div className="status-dot" /><div><b>Saved on this device</b><span>Sync is optional</span></div><span className="settings-button">↗</span></button>
       </aside>
       <main className="editor-area">
-        <header className="topbar"><span className="crumb">My notebook <span> / </span> {kindLabel[surface]} <span> / </span> {selected?.title || 'Welcome'}</span><div className="top-actions"><button className="research-trigger" onClick={() => setResearchOpen(true)} title="Ask your notes with local AI">✳ <span>Research Desk</span></button><button className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>{theme === 'dark' ? '☼' : '☾'}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><span className={`save-label ${saveState}`}>{saveState === 'saving' ? 'Saving…' : saveState === 'offline' ? 'Save issue' : 'Saved locally'}</span><button className="sync-trigger" onClick={() => setSyncOpen(true)}>↻ <span>Sync</span></button><button className="avatar" aria-label="Account and sync" onClick={() => setSyncOpen(true)}>P</button></div></header>
+        <header className="topbar"><span className="crumb">My notebook <span> / </span> {kindLabel[surface]} <span> / </span> {selected?.title || 'Welcome'}</span><div className="top-actions"><button className="research-trigger" onClick={() => setResearchOpen(true)} title="Ask your notes with AI">✳ <span>Research Desk</span></button><label className="accent-picker" title="Choose a custom accent color">◉<input type="color" value={accent || (theme === 'dark' ? '#a7c49d' : '#48664f')} onChange={(event) => setAccent(event.target.value)} aria-label="Custom accent color" /></label><button className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>{theme === 'dark' ? '☼' : '☾'}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><span className={`save-label ${saveState}`}>{saveState === 'saving' ? 'Saving…' : saveState === 'offline' ? 'Save issue' : 'Saved locally'}</span><button className="sync-trigger" onClick={() => setSyncOpen(true)}>↻ <span>Sync</span></button><button className="avatar" aria-label="Account and sync" onClick={() => setSyncOpen(true)}>P</button></div></header>
         {selected ? <article className={`editor-wrap item-editor item-${surface}`}>
           <div className="note-meta"><span>{timeLabel(selected.createdAt).toUpperCase()}</span><span className="meta-divider">·</span><span>{kindLabel[surface]}</span></div>
           <input className="title-input" aria-label="Item title" value={selected.title} onChange={(event) => updateSelected({ title: event.target.value })} placeholder={`Untitled ${surface}`} />
-          {surface === 'note' && <textarea className="body-input" aria-label="Note body in Markdown" value={selected.body} onChange={(event) => updateSelected({ body: event.target.value })} placeholder={'Start writing…\n\nA thought, a question, a decision — it all belongs here.'} spellCheck />}
+          {surface === 'note' && <><div className="markdown-toolbar" role="toolbar" aria-label="Markdown formatting"><button onClick={() => formatNote('**')} title="Bold"><b>B</b></button><button onClick={() => formatNote('*')} title="Italic"><i>I</i></button><button onClick={() => formatNote('## ', '', '## ')} title="Heading">H</button><button onClick={() => formatNote('- ', '', '- ')} title="Bulleted list">☷</button><button onClick={() => formatNote('1. ', '', '1. ')} title="Numbered list">1.</button><button onClick={() => formatNote('- [ ] ', '', '- [ ] ')} title="Checklist">☑</button><span className="toolbar-spacer"/><button className="export-markdown" onClick={exportNote} title="Download as Markdown">↓ <span>Export .md</span></button></div><textarea ref={noteBodyInput} className="body-input" aria-label="Note body in Markdown" value={selected.body} onChange={(event) => updateSelected({ body: event.target.value })} placeholder={'Start writing…\n\nA thought, a question, a decision — it all belongs here.'} spellCheck /></>}
           {surface === 'code' && <Suspense fallback={<div className="surface-loading">Opening Code Lab…</div>}><CodeWorkspace key={selected.id} note={selected} onChange={updateSelected} theme={theme} /></Suspense>}
           {surface === 'board' && <Suspense fallback={<div className="surface-loading">Opening canvas…</div>}><BoardWorkspace key={selected.id} note={selected} onChange={(body) => updateSelected({ body })} theme={theme} /></Suspense>}
           <div className="editor-foot"><span>{surface === 'note' ? 'Plain Markdown keeps your notes portable.' : surface === 'code' ? 'Code is stored as text and encrypted when synced.' : 'Canvas data is stored locally and encrypted when synced.'}</span><button className="text-button danger" onClick={deleteSelected}>Delete {surface}</button></div>

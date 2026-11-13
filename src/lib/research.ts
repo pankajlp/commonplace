@@ -75,3 +75,33 @@ export async function askOllama(baseUrl: string, model: string, question: string
     followUps: Array.isArray(parsed.followUps) ? parsed.followUps.filter((item) => typeof item === 'string').slice(0, 4) : [],
   }
 }
+
+export async function askCompatibleModel(baseUrl: string, model: string, apiKey: string, question: string, sources: ResearchSource[]): Promise<ResearchAnswer> {
+  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify({
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: 'You are a careful notebook research assistant. Answer only from supplied excerpts, state when evidence is insufficient, and never invent sources. Return JSON with answer (string), citations (array of {sourceId, quote}), and followUps (array of strings). Quotes must be verbatim contiguous excerpts.' },
+        { role: 'user', content: JSON.stringify({ question, sources }) },
+      ],
+    }),
+  })
+  if (!response.ok) throw new Error(`Model endpoint returned HTTP ${response.status}. Check the URL, credentials, and model.`)
+  const payload = await response.json() as { choices?: { message?: { content?: string } }[]; error?: { message?: string } }
+  if (payload.error) throw new Error(payload.error.message ?? 'Model endpoint error.')
+  const content = payload.choices?.[0]?.message?.content
+  if (!content) throw new Error('Model endpoint returned an empty answer.')
+  const parsed = JSON.parse(content) as ResearchAnswer
+  const sourceMap = new Map(sources.map((source) => [source.id, source]))
+  return {
+    answer: typeof parsed.answer === 'string' ? parsed.answer : '',
+    citations: Array.isArray(parsed.citations) ? parsed.citations.filter((citation) => {
+      const source = sourceMap.get(citation.sourceId)
+      return Boolean(source && typeof citation.quote === 'string' && citation.quote.trim().length >= 12 && source.excerpt.includes(citation.quote.trim()))
+    }).map((citation) => ({ ...citation, quote: citation.quote.trim() })) : [],
+    followUps: Array.isArray(parsed.followUps) ? parsed.followUps.filter((item) => typeof item === 'string').slice(0, 4) : [],
+  }
+}
