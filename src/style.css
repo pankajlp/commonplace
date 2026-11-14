@@ -114,3 +114,14 @@
 .research-connect-fields{flex-wrap:wrap;align-items:flex-end}
 .research-connect-fields label{flex:1 1 145px}
 .research-connect-fields .secondary-button{flex:0 0 auto}
+.assistant-scope{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.assistant-scope label{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);white-space:nowrap}
+.assistant-scope select{max-width:210px;height:30px;border:1px solid var(--line);border-radius:4px;background:var(--paper);color:var(--ink);padding:0 8px;font-size:10px}
+.assistant-scope>span{font-size:9px;line-height:1.4;color:var(--muted);text-align:right}
+.assistant-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:11px 0}
+.assistant-shortcuts>span{font:8px var(--mono);letter-spacing:.7px;color:var(--muted);margin-right:3px}
+.assistant-shortcuts button{border:1px solid var(--line);border-radius:12px;padding:5px 9px;background:var(--sidebar);color:var(--ink);font-size:9px;cursor:pointer}
+.assistant-shortcuts button:hover{border-color:var(--green);color:var(--green)}
+.assistant-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.assistant-actions .secondary-button{margin-top:10px}
+@media(max-width:520px){.assistant-scope{align-items:flex-start;flex-direction:column}.assistant-scope>span{text-align:left}.assistant-shortcuts>span{flex-basis:100%}}

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Note } from './lib/notes'
 import { askCompatibleModel, askOllama, retrieveResearchSources, type ResearchAnswer } from './lib/research'
 
-type Props = { notes: Note[]; onClose: () => void; onOpenSource: (id: string) => void; onSaveDraft: (title: string, body: string) => Promise<void> }
+type Props = { notes: Note[]; currentNote: Note | null; onClose: () => void; onOpenSource: (id: string) => void; onSaveDraft: (title: string, body: string) => Promise<void>; onApplyToCurrent: (body: string) => void }
 type Connection = { url: string; model: string; provider: 'ollama' | 'compatible'; apiKey?: string }
 const SETTINGS_KEY = 'commonplace-ollama-settings'
 const DEFAULT_URL = 'http://localhost:11434'
@@ -12,7 +12,7 @@ function readConnection(): Connection {
   catch { return { url: DEFAULT_URL, model: '', provider: 'ollama' } }
 }
 
-export default function ResearchDesk({ notes, onClose, onOpenSource, onSaveDraft }: Props) {
+export default function ResearchDesk({ notes, currentNote, onClose, onOpenSource, onSaveDraft, onApplyToCurrent }: Props) {
   const initial = useMemo(readConnection, [])
   const [url, setUrl] = useState(initial.url)
   const [model, setModel] = useState(initial.model)
@@ -26,6 +26,7 @@ export default function ResearchDesk({ notes, onClose, onOpenSource, onSaveDraft
   const [error, setError] = useState('')
   const [result, setResult] = useState<{ answer: ResearchAnswer; sources: ReturnType<typeof retrieveResearchSources> } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [context, setContext] = useState<'current' | 'notebook'>(currentNote ? 'current' : 'notebook')
 
   const connect = async () => {
     setConnecting(true); setError('')
@@ -55,7 +56,8 @@ export default function ResearchDesk({ notes, onClose, onOpenSource, onSaveDraft
   const runResearch = async (nextQuestion = question) => {
     const cleanQuestion = nextQuestion.trim()
     if (!cleanQuestion || !model) return
-    const sources = retrieveResearchSources(notes, cleanQuestion)
+    const sourceNotes = context === 'current' && currentNote ? [currentNote] : notes
+    const sources = retrieveResearchSources(sourceNotes, cleanQuestion, currentNote?.id)
     setQuestion(cleanQuestion); setResult(null); setError('')
     if (!sources.length) { setError('I couldn’t find note text matching that question. Try a few specific words from your notes.'); return }
     setLoading(true)
@@ -75,23 +77,32 @@ export default function ResearchDesk({ notes, onClose, onOpenSource, onSaveDraft
     setSaving(true)
     const refs = citationSources.map(({ source, citation }) => `\n> “${citation.quote}”\n> — ${source.title} (${source.kind})\n`).join('\n')
     const followups = result.answer.followUps.length ? `\n\n## Questions to explore\n${result.answer.followUps.map((item) => `- ${item}`).join('\n')}` : ''
-    await onSaveDraft(`Research: ${question.slice(0, 72)}`, `# ${question}\n\n${result.answer.answer}${refs ? `\n\n## Sources\n${refs}` : ''}${followups}\n\n---\nDrafted with ${model} via local Ollama.`)
+    await onSaveDraft(`Research: ${question.slice(0, 72)}`, `# ${question}\n\n${result.answer.answer}${refs ? `\n\n## Sources\n${refs}` : ''}${followups}\n\n---\nDrafted with ${model} via ${provider === 'ollama' ? 'Ollama' : 'OpenAI-compatible API'}; review sources before relying on it.`)
     setSaving(false); onClose()
+  }
+
+  const applyAnswer = () => {
+    if (!result) return
+    const refs = citationSources.map(({ source, citation }) => `> “${citation.quote}” — ${source.title}`).join('\n')
+    onApplyToCurrent(`${result.answer.answer}${refs ? `\n\n${refs}` : ''}`)
+    onClose()
   }
 
   return <div className="research-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section className="research-desk" role="dialog" aria-modal="true" aria-labelledby="research-title">
-      <header className="research-head"><div><span className="research-kicker">PRIVATE · LOCAL AI</span><h2 id="research-title">Research Desk</h2><p>Ask across your notes. Answers show the passages they came from.</p></div><button className="icon-button research-close" onClick={onClose} aria-label="Close Research Desk">×</button></header>
+      <header className="research-head"><div><span className="research-kicker">YOUR WORKSPACE ASSISTANT</span><h2 id="research-title">Ask Commonplace</h2><p>Research, summarize, and shape ideas across your notes, code, and canvases.</p></div><button className="icon-button research-close" onClick={onClose} aria-label="Close assistant">×</button></header>
       <div className="research-connection">
-        <div className="research-connection-title"><span className={`ollama-dot ${connected ? 'connected' : ''}`} />{connected ? `Connected · ${provider === 'ollama' ? 'Ollama' : 'Compatible API'}` : 'Choose an AI provider'}</div>
+        <div className="research-connection-title"><span className={`ollama-dot ${connected ? 'connected' : ''}`} />{connected ? `${provider === 'ollama' ? 'Connected' : 'Ready'} · ${provider === 'ollama' ? 'Ollama' : 'Compatible API'}` : 'Choose an AI provider'}</div>
         <div className="research-connect-fields"><label>Provider<select value={provider} onChange={(event) => { const next = event.target.value as Connection['provider']; setProvider(next); setConnected(false); setUrl(next === 'ollama' ? DEFAULT_URL : 'https://api.openai.com/v1') }}><option value="ollama">Ollama · local</option><option value="compatible">OpenAI-compatible API</option></select></label><label>{provider === 'ollama' ? 'Ollama address' : 'API base URL'}<input value={url} onChange={(event) => { setUrl(event.target.value); setConnected(false) }} placeholder={provider === 'ollama' ? DEFAULT_URL : 'https://api.openai.com/v1'} /></label>{provider === 'compatible' && <label>Model<input value={model} onChange={(event) => { setModel(event.target.value); setConnected(false) }} placeholder="model name" /></label>}{provider === 'compatible' && <label>API key<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Optional for local endpoints" autoComplete="off" /></label>}{provider === 'ollama' && models.length > 0 && <label>Model<select value={model} onChange={(event) => { setModel(event.target.value); localStorage.setItem(SETTINGS_KEY, JSON.stringify({ url, model: event.target.value, provider })) }}>{models.map((name) => <option key={name}>{name}</option>)}</select></label>}<button className="secondary-button" onClick={connect} disabled={connecting}>{connecting ? 'Connecting…' : connected ? provider === 'ollama' ? 'Refresh models' : 'Connected' : 'Connect'}</button></div>
         <p className="research-privacy">{provider === 'ollama' ? 'Your note excerpts stay on your device and go directly to Ollama.' : 'Selected note excerpts and your API key go directly from this browser to the endpoint. Settings, including the key, are stored in this browser only.'}</p>
       </div>
-      <form className="research-question" onSubmit={(event) => { event.preventDefault(); void runResearch() }}><label htmlFor="research-question-input">What are you trying to figure out?</label><textarea id="research-question-input" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What did I conclude about…? What evidence do I have for…?" rows={3} /><div className="research-ask-row"><span>{notes.filter((note) => (note.kind ?? 'note') !== 'board' && note.body.trim()).length} notes and code snippets available</span><button className="primary-button" disabled={!connected || loading || !question.trim()}>{loading ? 'Thinking…' : 'Ask my notebook'}</button></div></form>
+      <div className="assistant-scope"><label>Context<select value={context} onChange={(event) => setContext(event.target.value as 'current' | 'notebook')}><option value="current" disabled={!currentNote}>Current item{currentNote ? ` · ${currentNote.title || 'Untitled'}` : ''}</option><option value="notebook">Whole notebook</option></select></label><span>{context === 'current' && currentNote ? 'Only this item is sent as context.' : 'Relevant excerpts from your notebook are selected on this device.'}</span></div>
+      <div className="assistant-shortcuts"><span>START WITH</span><button onClick={() => { setQuestion('Summarize the key ideas and preserve important details.'); void runResearch('Summarize the key ideas and preserve important details.') }}>Summarize</button><button onClick={() => { setQuestion('Extract concrete action items and unresolved questions.'); void runResearch('Extract concrete action items and unresolved questions.') }}>Action items</button><button onClick={() => { setQuestion('Explain the key idea in plain language and point out gaps.'); void runResearch('Explain the key idea in plain language and point out gaps.') }}>Explain & find gaps</button></div>
+      <form className="research-question" onSubmit={(event) => { event.preventDefault(); void runResearch() }}><label htmlFor="research-question-input">What are you trying to figure out?</label><textarea id="research-question-input" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question, request a summary, or turn an idea into a plan…" rows={3} /><div className="research-ask-row"><span>{context === 'current' && currentNote ? '1 selected item' : `${notes.filter((note) => note.body.trim()).length} notes, code snippets, and canvases available`}</span><button className="primary-button" disabled={!connected || loading || !question.trim()}>{loading ? 'Thinking…' : 'Ask Commonplace'}</button></div></form>
       {error && <div className="research-error" role="status">{error}</div>}
       {loading && <div className="research-loading"><span className="thinking-pulse" />Finding relevant passages and asking {model}…</div>}
-      {result && <div className="research-result"><div className="research-answer-label">ANSWER · REVIEW BEFORE SAVING</div><div className="research-answer">{result.answer.answer}</div>{citationSources.length > 0 ? <div className="research-citations"><h3>Source passages</h3>{citationSources.map(({ source, citation }, index) => <article className="citation-card" key={`${citation.sourceId}-${index}`}><div><button onClick={() => onOpenSource(source.id)}>{source.title} ↗</button><span>{source.kind}</span></div><blockquote>{citation.quote}</blockquote></article>)}</div> : <div className="research-no-citations">No verifiable note quote came back with this answer. Treat it as unsupported until you check the notes.</div>}{result.answer.followUps.length > 0 && <div className="research-followups"><h3>Keep researching</h3>{result.answer.followUps.map((item) => <button key={item} onClick={() => void runResearch(item)}>↳ {item}</button>)}</div>}<button className="primary-button research-save" onClick={() => void saveDraft()} disabled={saving}>{saving ? 'Saving…' : 'Save as draft note'}</button></div>}
-      <footer className="research-footer">Local keyword retrieval · Your selected model answers using matched note excerpts</footer>
+      {result && <div className="research-result"><div className="research-answer-label">SUGGESTION · REVIEW BEFORE USING</div><div className="research-answer">{result.answer.answer}</div>{citationSources.length > 0 ? <div className="research-citations"><h3>Evidence used</h3>{citationSources.map(({ source, citation }, index) => <article className="citation-card" key={`${citation.sourceId}-${index}`}><div><button onClick={() => onOpenSource(source.id)}>{source.title} ↗</button><span>{source.kind}</span></div><blockquote>{citation.quote}</blockquote></article>)}</div> : <div className="research-no-citations">No source passage could be verified for this answer. Treat it as an idea to check, not a supported conclusion.</div>}{result.answer.followUps.length > 0 && <div className="research-followups"><h3>Keep exploring</h3>{result.answer.followUps.map((item) => <button key={item} onClick={() => void runResearch(item)}>↳ {item}</button>)}</div>}<div className="assistant-actions"><button className="primary-button research-save" onClick={() => void saveDraft()} disabled={saving}>{saving ? 'Saving…' : 'Save as a new note'}</button>{currentNote && (currentNote.kind ?? 'note') === 'note' && <button className="secondary-button" onClick={applyAnswer}>Add to current note</button>}</div></div>}
+      <footer className="research-footer">{provider === 'ollama' ? 'Private by default · Ollama runs on your device or chosen host. Large models may respond more slowly.' : 'Hosted model · Selected excerpts and API key are sent to the endpoint you chose. Check its privacy terms.'} Commonplace never edits notes without your action.</footer>
     </section>
   </div>
 }

@@ -21,21 +21,30 @@ function excerptFor(body: string, terms: string) {
   return selected.map(({ paragraph }) => paragraph.slice(0, 1800)).join('\n\n').slice(0, 4200)
 }
 
-export function retrieveResearchSources(notes: Note[], question: string): ResearchSource[] {
+function searchableBody(note: Note) {
+  if ((note.kind ?? 'note') !== 'board') return note.body
+  try {
+    const scene = JSON.parse(note.body) as { elements?: { type?: string; text?: string; originalText?: string; isDeleted?: boolean }[] }
+    return (scene.elements ?? []).filter((element) => !element.isDeleted).map((element) => element.type === 'text' ? (element.originalText || element.text || '') : '').filter(Boolean).join('\n\n')
+  } catch { return '' }
+}
+
+export function retrieveResearchSources(notes: Note[], question: string, pinnedNoteId?: string): ResearchSource[] {
   const terms = termsOf(question)
-  if (!terms.length) return []
+  if (!terms.length && !pinnedNoteId) return []
   return notes
-    .filter((note) => (note.kind ?? 'note') !== 'board' && note.body.trim())
+    .filter((note) => searchableBody(note).trim())
     .map((note) => {
       const title = note.title.toLocaleLowerCase()
-      const body = note.body.toLocaleLowerCase()
+      const plainBody = searchableBody(note)
+      const body = plainBody.toLocaleLowerCase()
       const score = terms.reduce((sum, term) => sum + (title.includes(term) ? 4 : 0) + (body.includes(term) ? Math.min(3, body.split(term).length - 1) : 0), 0)
-      return { note, score }
+      return { note, score, plainBody }
     })
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || b.note.updatedAt - a.note.updatedAt)
+    .filter(({ score, note }) => score > 0 || note.id === pinnedNoteId)
+    .sort((a, b) => Number(b.note.id === pinnedNoteId) - Number(a.note.id === pinnedNoteId) || b.score - a.score || b.note.updatedAt - a.note.updatedAt)
     .slice(0, 6)
-    .map(({ note }) => ({ id: note.id, title: note.title || 'Untitled note', kind: (note.kind ?? 'note') === 'code' ? `Code · ${note.language ?? 'text'}` : 'Note', excerpt: excerptFor(note.body, question) }))
+    .map(({ note, plainBody }) => ({ id: note.id, title: note.title || 'Untitled note', kind: (note.kind ?? 'note') === 'code' ? `Code · ${note.language ?? 'text'}` : (note.kind ?? 'note') === 'board' ? 'Canvas text' : 'Note', excerpt: excerptFor(plainBody, question) }))
 }
 
 export async function askOllama(baseUrl: string, model: string, question: string, sources: ResearchSource[]): Promise<ResearchAnswer> {

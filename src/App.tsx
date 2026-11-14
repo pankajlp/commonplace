@@ -231,7 +231,7 @@ function App() {
         </article> : <div className="welcome"><div className="welcome-orb">{kindIcon[surface]}</div><div className="eyebrow">{surface === 'note' ? 'A PLACE FOR YOUR THINKING' : surface === 'code' ? 'A SMALL WORKBENCH FOR IDEAS' : 'A SPACE TO THINK VISUALLY'}</div><h1>{welcomeTitle[surface]}</h1><p>{welcomeText[surface]}</p><button className="primary-button" onClick={createItem}>＋ &nbsp;{createLabel[surface]}</button></div>}
       </main>
       <SyncPanel open={syncOpen} onClose={() => setSyncOpen(false)} onSynced={refreshNotes} onToast={showToast} />
-      {researchOpen && <Suspense fallback={null}><ResearchDesk notes={notes} onClose={() => setResearchOpen(false)} onOpenSource={(id) => { const source = notes.find((note) => note.id === id); if (source) { setSurface(kindOf(source)); setSelectedId(id) } setResearchOpen(false) }} onSaveDraft={saveResearchDraft} /></Suspense>}
+      {researchOpen && <Suspense fallback={null}><ResearchDesk notes={notes} currentNote={selected} onClose={() => setResearchOpen(false)} onOpenSource={(id) => { const source = notes.find((note) => note.id === id); if (source) { setSurface(kindOf(source)); setSelectedId(id) } setResearchOpen(false) }} onSaveDraft={saveResearchDraft} onApplyToCurrent={(body) => { if (!selected || kindOf(selected) !== 'note') return; updateSelected({ body: `${selected.body}${selected.body.trim() ? '\n\n' : ''}${body}` }) }} /></Suspense>}
       <div className={`toast ${toast ? 'show' : ''}`} role="status" aria-live="polite">{toast}</div>
     </div>
   )
